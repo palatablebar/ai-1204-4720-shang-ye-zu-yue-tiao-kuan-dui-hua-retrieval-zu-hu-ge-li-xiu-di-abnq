@@ -11,6 +11,9 @@ from lease_rag_broker.amendment_expiry.contracts import (
     WindowOverlapConflict,
     WindowResolutionResult,
 )
+from lease_rag_broker.amendment_expiry.provision_resolution import (
+    resolve_clause_provisions,
+)
 from lease_rag_broker.amendment_expiry.window_ledger import (
     derive_cache_digest_bundle,
     detect_amendment_overlaps,
@@ -66,7 +69,19 @@ class AmendmentExpiryService:
         active_ids = {s.edition_id for s in statuses if s.is_effective_at_ts}
         excluded_ids = [s.edition_id for s in statuses if not s.is_effective_at_ts]
 
-        active_chunks = tuple(c for c in isolated_chunks if c.edition_id in active_ids)
+        # Edition-level windows drive the revision-cycle diagnostics above, but
+        # retrieval is resolved at clause granularity: open-ended unrewritten
+        # provisions survive their edition's window end, and clauses explicitly
+        # rewritten by a later effective revision are suppressed instead of
+        # being juxtaposed with the new values. Tombstoned editions stay hard
+        # excluded inside the resolver via their stored status.
+        editions_by_id = {str(ed["edition_id"]): ed for ed in tenant_editions}
+        active_chunks, clause_statuses = resolve_clause_provisions(
+            chunks=isolated_chunks,
+            editions_by_id=editions_by_id,
+            as_of=as_of,
+        )
+
         amendment_digest = self.store.compute_tenant_amendment_digest(tenant_id, as_of)
         empty_code = "NO_ACTIVE_AMENDMENT_EDITION" if not active_chunks else ""
 
@@ -80,6 +95,7 @@ class AmendmentExpiryService:
             edition_statuses=tuple(statuses),
             overlap_conflicts=tuple(conflicts),
             empty_state_code=empty_code,
+            clause_statuses=clause_statuses,
         )
 
     def expire_amendment(self, request: ExpiryMutationRequest) -> ExpiryMutationResult:

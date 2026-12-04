@@ -12,7 +12,9 @@ M7 counsel_ledger (编排与核证台账)
   ├─ 1. M1 section_slicer      ──▶ 原文字符级 [char_start, char_end) 分块与金额抽取
   ├─ 2. M2 dialogue_anchor     ──▶ 多轮条款/版本/主题指代改写 + OOD 初筛
   ├─ 3. M3 tenant_isolator     ──▶ 行级租户/楼宇/单元隔离裁剪 + acl_digest
-  ├─ 4. M4 amendment_expiry    ──▶ 半开时间窗 [start, end) + 重叠检测 + amendment_digest
+  ├─ 4. M4 amendment_expiry    ──▶ 版本半开时间窗 [start, end) + 重叠检测 + amendment_digest
+  │                                 └─ 条款级裁决 provision_resolution：条款自带日期窗、
+  │                                    Clause X.Y 修订族显式改写抑制、未改写无截止日条款续存
   ├─ 5. M5 cross_reranker      ──▶ 摘要缓存查验 + BM25/语义稀疏 RRF+分位数融合
   └─ 6. M6 evidence_binder     ──▶ 温度缩放概率校准 + 逐句偏移核验 + 显式拒答门控
 ```
@@ -33,7 +35,7 @@ M7 counsel_ledger (编排与核证台账)
 | 分类 | 编码 | 触发条件 |
 | --- | --- | --- |
 | 隔离空态码 | `EMPTY_TENANT_SCOPE` | 租户无授权记录、授权列表为空或请求的楼宇不在授权范围 |
-| 生效窗空态码 | `NO_ACTIVE_AMENDMENT_EDITION` | 查询时间点 `as_of` 不落入任何在效主合同或补充协议的 `[start, end)` |
+| 生效窗空态码 | `NO_ACTIVE_AMENDMENT_EDITION` | 条款级裁决后无任何可检索约定块：所有版本窗与条款自带窗均不覆盖 `as_of`（含主租约期限届满），或版本已被墓碑整版作废且无续存条款 |
 | 检索空态码 | `EMPTY_CORPUS` / `NO_RETRIEVAL_HIT` | 隔离与生效窗过滤后语料为空，或所有候选的词法与语义得分均低于阈值 |
 | 显式拒答码 | `REFUSE_TENANT_FORBIDDEN` | 租户/楼宇授权缺失导致零可用条款 |
 | 显式拒答码 | `REFUSE_OOD_LEGAL_SCOPE` | 问题涉及刑事责任、逃税、加密资产等超出商业租约条款依据的法律领域 |

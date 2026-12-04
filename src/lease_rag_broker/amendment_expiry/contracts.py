@@ -43,6 +43,33 @@ class WindowOverlapConflict:
 
 
 @dataclass(frozen=True)
+class ClauseProvisionStatus:
+    """Clause-level temporal and partial-supersession decision for one sliced chunk.
+
+    Edition windows describe revision cycles; this status refines them to the
+    individual provision: a clause with no own end date and no later explicit
+    rewrite can survive its edition's nominal window end, bounded by the lease
+    term, while an explicitly rewritten older clause is suppressed.
+    """
+
+    chunk_id: str
+    edition_id: str
+    lease_id: str
+    provision_family: str
+    revision_rank: int
+    relation: str
+    clause_start: str = ""
+    clause_end: str = ""
+    time_effective_at_ts: bool = False
+    retained: bool = False
+    exclusion_reason: str = ""
+    superseded_by_chunk_id: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
 class WindowResolutionResult:
     """Filtered active clause chunks and amendment diagnostics for a query timestamp."""
 
@@ -55,6 +82,7 @@ class WindowResolutionResult:
     edition_statuses: tuple[AmendmentWindowStatus, ...]
     overlap_conflicts: tuple[WindowOverlapConflict, ...] = field(default_factory=tuple)
     empty_state_code: str = ""
+    clause_statuses: tuple[ClauseProvisionStatus, ...] = field(default_factory=tuple)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -67,6 +95,7 @@ class WindowResolutionResult:
             "overlap_conflicts": [c.to_dict() for c in self.overlap_conflicts],
             "edition_statuses": [s.to_dict() for s in self.edition_statuses],
             "empty_state_code": self.empty_state_code,
+            "clause_statuses": [s.to_dict() for s in self.clause_statuses],
         }
 
 

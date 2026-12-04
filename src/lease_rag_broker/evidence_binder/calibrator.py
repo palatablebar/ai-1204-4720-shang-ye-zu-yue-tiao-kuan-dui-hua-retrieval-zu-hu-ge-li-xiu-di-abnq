@@ -144,13 +144,39 @@ def compute_query_sentence_overlap(query_text: str, sentence_text: str) -> float
     return float(inter) / float(min(len(q_terms), 12))
 
 
-def locate_best_sentence_span(
-    raw_excerpt: str,
-    chunk_char_start: int,
-    query_text: str,
-) -> tuple[int, int, str, float]:
-    """Select the highest-overlap sentence inside raw_excerpt and return its global [start, end)."""
-    candidates: list[tuple[float, int, int, str]] = []
+CLAUSE_HEADING_PREFIX_RE = re.compile(
+    r"^\s*(?:"
+    r"第\s*[一二三四五六七八九十百零0-9０-９]+(?:[\.．][0-9０-９]+)*\s*条"
+    r"|补充条款\s*[0-9０-９]+(?:[\.．][0-9０-９]+)*"
+    r"|Article\s+[IVXLCDM0-9]+(?:\.[0-9]+)*"
+    r"|Clause\s+[0-9]+(?:\.[0-9]+)*(?:\([a-z0-9]+\))?"
+    r")",
+    re.IGNORECASE,
+)
+
+#: A topic-dense heading can out-score the operative stipulation sentence; a
+#: modest penalty keeps clause-number-only queries working while letting body
+#: text win when it carries the same query concepts.
+HEADING_SELECTION_PENALTY = 0.12
+
+#: Value-seeking questions (amounts, ratios, durations, caps) plus spans that
+#: actually state operative values get a small selection bonus so the certified
+#: quote is the stipulation carrying the answer rather than the clause heading.
+VALUE_SEEKING_QUERY_RE = re.compile(
+    r"(多少|几天|几日|比例|金额|费用|租金|违约金|押金|保证金|封顶|"
+    r"通知期|天数|期限|费率|抽成|折扣|补偿)"
+)
+OPERATIVE_VALUE_SPAN_RE = re.compile(
+    r"[￥¥$＄]\s*[0-9０-９]"
+    r"|[0-9０-９]{1,3}[,，][0-9０-９]{3}"
+    r"|[0-9０-９]+(?:[\.．][0-9０-９]+)?\s*[%％]"
+    r"|[0-9０-９一二三四五六七八九十百]+\s*(?:日|个月|月|年)"
+)
+
+
+def _iter_sentence_atoms(raw_excerpt: str) -> list[tuple[int, int, str, bool]]:
+    """Return trimmed sentence-like atoms as ``(local_start, local_end, text, is_heading)``."""
+    atoms: list[tuple[int, int, str, bool]] = []
     for match in re.finditer(r"[^\n。！？；]+[。！？；]?", raw_excerpt):
         seg = match.group(0)
         if not seg.strip():
@@ -162,14 +188,62 @@ def locate_best_sentence_span(
         if local_e <= local_s:
             continue
         quote = raw_excerpt[local_s:local_e]
-        overlap = compute_query_sentence_overlap(query_text, quote)
-        # Prefer body sentences containing actual clause stipulations over bare short headings
-        body_bonus = 0.08 if len(quote) >= 22 else 0.0
-        candidates.append((overlap + body_bonus, chunk_char_start + local_s, chunk_char_start + local_e, quote))
+        # The slicer keeps the clause heading as the first line of every chunk;
+        # an atom whose own text opens with a clause marker is that heading.
+        is_heading = bool(CLAUSE_HEADING_PREFIX_RE.match(quote))
+        atoms.append((local_s, local_e, quote, is_heading))
+    return atoms
 
-    if not candidates:
+
+def locate_best_sentence_span(
+    raw_excerpt: str,
+    chunk_char_start: int,
+    query_text: str,
+) -> tuple[int, int, str, float]:
+    """Select the highest-overlap evidence span inside ``raw_excerpt``.
+
+    Candidates are individual sentence atoms plus contiguous windows of adjacent
+    *body* atoms, so a clause split by fullwidth semicolons into two stipulations
+    (e.g. "…合计１２０日免租期；…月度封顶￥７，８００．００元。") can be bound
+    as one exact-offset evidence span covering every asked value. Clause headings
+    remain eligible (for clause-reference queries) but receive a small penalty.
+    Returns global ``[start, end)`` coordinates and the raw query overlap.
+    """
+    atoms = _iter_sentence_atoms(raw_excerpt)
+    if not atoms:
         return (chunk_char_start, chunk_char_start + len(raw_excerpt), raw_excerpt, 0.0)
-    candidates.sort(key=lambda item: (-item[0], item[1]))
-    score, g_start, g_end, quote = candidates[0]
+
+    candidates: list[tuple[float, int, int, str]] = []
+    value_seeking_query = bool(VALUE_SEEKING_QUERY_RE.search(query_text or ""))
+
+    def add_window(local_s: int, local_e: int, quote: str, heading_only: bool) -> None:
+        overlap = compute_query_sentence_overlap(query_text, quote)
+        score = overlap + (0.08 if len(quote) >= 22 else 0.0)
+        if heading_only:
+            score -= HEADING_SELECTION_PENALTY
+        if value_seeking_query and OPERATIVE_VALUE_SPAN_RE.search(quote):
+            score += 0.15
+        candidates.append(
+            (score, chunk_char_start + local_s, chunk_char_start + local_e, quote)
+        )
+
+    for idx, (local_s, local_e, quote, is_heading) in enumerate(atoms):
+        add_window(local_s, local_e, quote, is_heading)
+
+    # Contiguous windows of consecutive non-heading atoms (bounded by chunk size).
+    body_indices = [i for i, atom in enumerate(atoms) if not atom[3]]
+    for pos, start_idx in enumerate(body_indices):
+        end_pos = pos
+        while end_pos < len(body_indices) and end_pos - pos < 4:
+            end_idx = body_indices[end_pos]
+            window_s = atoms[start_idx][0]
+            window_e = atoms[end_idx][1]
+            window_quote = raw_excerpt[window_s:window_e]
+            if window_quote.strip():
+                add_window(window_s, window_e, window_quote, False)
+            end_pos += 1
+
+    candidates.sort(key=lambda item: (-item[0], item[1], item[2] - item[1]))
+    _score, g_start, g_end, quote = candidates[0]
     raw_overlap = compute_query_sentence_overlap(query_text, quote)
     return (g_start, g_end, quote, round(raw_overlap, 4))

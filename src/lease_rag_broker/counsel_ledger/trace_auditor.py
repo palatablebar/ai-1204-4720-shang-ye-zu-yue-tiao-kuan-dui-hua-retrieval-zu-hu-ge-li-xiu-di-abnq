@@ -70,13 +70,24 @@ def build_hop_traces(
             summary=(
                 f"Active editions={len(window.active_edition_ids)}, "
                 f"excluded={len(window.excluded_edition_ids)}, "
-                f"overlaps={len(window.overlap_conflicts)}"
+                f"overlaps={len(window.overlap_conflicts)}, "
+                f"clauses_retained={sum(1 for s in window.clause_statuses if s.retained)}"
             ),
             metrics={
                 "amendment_digest": window.amendment_digest,
                 "active_editions": list(window.active_edition_ids),
                 "excluded_editions": list(window.excluded_edition_ids),
                 "overlap_count": len(window.overlap_conflicts),
+                "clause_status_total": len(window.clause_statuses),
+                "clauses_retained": sum(1 for s in window.clause_statuses if s.retained),
+                "clauses_superseded": sum(
+                    1 for s in window.clause_statuses if s.superseded_by_chunk_id
+                ),
+                "clauses_continued_beyond_edition_window": sum(
+                    1
+                    for s in window.clause_statuses
+                    if s.retained and s.edition_id not in window.active_edition_ids
+                ),
             },
         ),
         HopTrace(
